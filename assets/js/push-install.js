@@ -69,15 +69,24 @@ async function api(method, path, body) {
 }
 
 async function link() {
-  if (Notification.permission !== 'granted' || !localStorage.getItem('sh_access_token')) return false;
+  if (Notification.permission !== 'granted') { alert('Push: permission is ' + Notification.permission); return false; }
+  if (!localStorage.getItem('sh_access_token')) { alert('Push: no access token'); return false; }
+  let step = 'loading Firebase';
   try {
-    const token = await (await init()).getToken({ vapidKey: VAPID_KEY });
-    if (!token) return false;
+    const messaging = await init();
+    step = 'service worker';
+    await navigator.serviceWorker.register('/firebase-messaging-sw.js');
+    const reg = await navigator.serviceWorker.ready;
+    step = 'getting token';
+    const token = await messaging.getToken({ vapidKey: VAPID_KEY, serviceWorkerRegistration: reg });
+    step = 'saving token';
     const res = await api('POST', '/notifications/register', { token, platform: 'web', label: 'Website' });
-    if (res.ok) localStorage.setItem(KEY, token);
-    return res.ok;
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    localStorage.setItem(KEY, token);
+    alert('Push: success');
+    return true;
   } catch (e) {
-    alert('Push error: ' + e.message);
+    alert('Push failed at ' + step + ': ' + (e.message || 'script did not load'));
     return false;
   }
 }

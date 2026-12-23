@@ -1358,7 +1358,7 @@ function openContactsPage() {
   CT.msg = canPick() ? 'Tap Add contacts to choose numbers' : 'Your browser cannot open contacts, type or paste the number';
   renderContactsShell();
   if (canPick()) {
-    $('#ctList').insertAdjacentHTML('beforebegin', '<button type="button" class="btn-sec" id="ctAdd">Add contacts</button>');
+    $('#ctCount').insertAdjacentHTML('beforebegin', '<button type="button" class="btn-sec" id="ctAdd" style="margin:0 0 14px">Add contacts</button>');
     $('#ctAdd').onclick = pickFromPhone;
   }
   renderContactsList();
@@ -1381,12 +1381,8 @@ async function pickFromPhone() {
 
     found.forEach(c => {
       CT.device = CT.device.filter(x => x.phone !== c.phone).concat(c);
-      S.recents = S.recents.filter(x => x.phone !== c.phone);
-      S.recents.unshift(Object.assign({ id: 'rn' + Math.random().toString(36).slice(2, 8), ts: Date.now() }, c));
     });
     store.set(PICK_KEY, CT.device);
-    saveRecents();
-    renderRecents('');
 
     if (found.length === 1) pickContact(found[0].phone, found[0].name);   // kai tsaye zuwa Quick action
     else { renderContactsList(); toast('green', 'Contacts', found.length + ' numbers added'); }
