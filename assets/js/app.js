@@ -1366,17 +1366,29 @@ function closeContactsPage() {
   if (!Modal.stack.length) document.body.style.overflow = '';
 }
 async function pickFromPhone() {
-  let picked = [];
-  try { picked = await navigator.contacts.select(['name', 'tel'], { multiple: true }); } catch (e) { return; }
-  const map = new Map(CT.device.map(c => [c.phone, c]));
-  picked.forEach(c => (c.tel || []).forEach(t => {
-    const p = toLocalPhone(t);
-    if (p) map.set(p, { name: String((c.name && c.name[0]) || '').trim(), phone: p, network: detectNetwork(p) || 'MTN' });
-  }));
-  CT.device = Array.from(map.values()).sort((a, b) => (a.name || '~').localeCompare(b.name || '~'));
-  store.set(PICK_KEY, CT.device);
-  syncRecentNames();
-  renderContactsList();
+  try {
+    const picked = await navigator.contacts.select(['name', 'tel'], { multiple: true });
+    const found = [];
+    picked.forEach(c => (c.tel || []).forEach(t => {
+      const p = toLocalPhone(t);
+      if (p) found.push({ name: String((c.name && c.name[0]) || '').trim(), phone: p, network: detectNetwork(p) || 'MTN' });
+    }));
+    if (!found.length) { toast('warn', 'Contacts', 'Selected ' + picked.length + ', no valid Nigerian number found'); return; }
+
+    found.forEach(c => {
+      CT.device = CT.device.filter(x => x.phone !== c.phone).concat(c);
+      S.recents = S.recents.filter(x => x.phone !== c.phone);
+      S.recents.unshift(Object.assign({ id: 'rn' + Math.random().toString(36).slice(2, 8), ts: Date.now() }, c));
+    });
+    store.set(PICK_KEY, CT.device);
+    saveRecents();
+    renderRecents('');
+
+    if (found.length === 1) pickContact(found[0].phone, found[0].name);   // kai tsaye zuwa Quick action
+    else { renderContactsList(); toast('green', 'Contacts', found.length + ' numbers added'); }
+  } catch (e) {
+    toast('red', 'Contacts', e.name + ': ' + e.message);
+  }
 }
 let ctRun = null;
 function loadDeviceContacts() { if (!ctRun) ctRun = loadDeviceContactsRun().finally(() => { ctRun = null; }); return ctRun; }
