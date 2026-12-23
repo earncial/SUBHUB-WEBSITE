@@ -1345,6 +1345,10 @@ function ensurePhonePickers() {
     wrap.appendChild(b); wrap.classList.add('has-pick');
   });
 }
+function toLocalPhone(raw) {
+  const d = normalizePhone(raw);
+  return validLocal11(d) ? d : '';
+}
 function openContactsPage() {
   $('#contactsPage').classList.add('show');
   Modal.stack.push('contactsPage');
@@ -1865,7 +1869,7 @@ async function authorize(label) {
   if (bioHas('transaction')) {
     const r = await bioGet('transaction', 'Confirm payment', label);
     if (r.success && /^\d{4}$/.test(String(r.credential || ''))) return { pin: String(r.credential), bio: true };
-    if (r.success) { try { window.AndroidAuth.disableBiometricCredential('transaction'); } catch (e) {} rewant = true; }
+    if (r.success) { bioDisable(); rewant = true; }
     else rewant = bioFailed(r);
   }
   const res = await askPin(label);
@@ -1918,7 +1922,7 @@ async function handleResult(cfg, auth, r) {
   }
   if (r.status === 401 && /pin/i.test(String(d.message || ''))) {
     if (auth.bio) {
-      try { window.AndroidAuth.disableBiometricCredential('transaction'); } catch (e) {}
+      bioDisable();
       showAlert({ icon: 'warn', title: 'Enter your PIN', message: 'Your saved fingerprint payment is out of date, maybe because you changed your PIN. Pay again with your PIN to turn it back on.' });
     } else if (/set a transaction pin/i.test(String(d.message))) ensurePinSet();
     else showAlert({ icon: 'err', title: 'PIN problem', message: d.message });
@@ -2889,7 +2893,7 @@ async function prSubmit(gn, gc) {
   PR.sending = false;
   if (r.ok && r.data.success) {
     prClear(); prStop(); Modal.close('pinResetModal');
-    try { if (bioHas('transaction')) window.AndroidAuth.disableBiometricCredential('transaction'); } catch (e) {}      // the saved fingerprint belongs to the old PIN
+    bioDisable();   // tsohon PIN ne a ciki
     if (S.user) S.user.transactionPinSet = true;
     showAlert({ icon: 'ok', title: 'PIN updated', message: 'Your new transaction PIN is active. If you used fingerprint for payments, turn it on again from the PIN pad.' });
     return;
