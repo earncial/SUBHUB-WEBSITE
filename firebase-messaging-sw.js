@@ -1,30 +1,23 @@
-// Dole ya kasance kafin importScripts
+// Must come before importScripts
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const info = event.notification.data || {};
-  const url = new URL(info.urls?.[event.action] || info.link || '/', self.location.origin).href;
-
-  event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-      const open = list.find((c) => c.url === url);
-      return open ? open.focus() : clients.openWindow(url);
-    })
-  );
+  const link = (info.urls && info.urls[event.action]) || info.link || '/';
+  event.waitUntil(clients.openWindow(new URL(link, self.location.origin).href));
 });
 
 importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js');
-importScripts('https://www.gstatic.com/firebasejs/10.12.2l/firebase-messaging-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js');
 
 firebase.initializeApp({
-  apiKey:            'AIzaSyAgalwqdWByDjBNh0LwCJD4IGVyulxMVy4',
-  authDomain:        'subhub-push.firebaseapp.com',
-  projectId:         'subhub-push',
-  storageBucket:     'subhub-push.firebasestorage.app',
+  apiKey: 'AIzaSyAgalwqdWByDjBNh0LwCJD4IGVyulxMVy4',
+  projectId: 'subhub-push',
   messagingSenderId: '649761428518',
-  appId:             '1:649761428518:web:aef4dccff55a738103c2e7'
+  appId: '1:649761428518:web:aef4dccff55a738103c2e7'
 });
 
-firebase.messaging().onBackgroundMessage(({ data: d = {} }) => {
+firebase.messaging().onBackgroundMessage((payload) => {
+  const d = payload.data || {};
   const actions = [];
   const urls = {};
   ['', '_2', '_3'].forEach((s, i) => {
