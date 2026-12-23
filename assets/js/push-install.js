@@ -2,7 +2,7 @@
 'use strict';
 if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
 
-const CONFIG = { apiKey: 'AIzaSyAgalwqdWByDjBNh0LwCJD4IGVyulxMVy4', projectId: 'subhub-push', messagingSenderId: '649761428518', appId: '1:649761428518:web:aef4dccff55a738103c2e7p' };
+const CONFIG = { apiKey: 'AIzaSyAgalwqdWByDjBNh0LwCJD4IGVyulxMVy4', projectId: 'subhub-push', messagingSenderId: '649761428518', appId: '1:649761428518:web:aef4dccff55a738103c2e7' };
 const VAPID_KEY = 'BDTlAyCJ-SaTzRQ-nZPshiqnw7fEMUWHX95Sn7S_UQLheNuObThz0nhYpYtc4W0WR7Bf24MMjN1RpHmulCcNzHc';
 const KEY = 'subhubWebPush';
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-';
@@ -42,7 +42,7 @@ async function show({ data: d }) {
 }
 
 async function api(method, path, body) {
-  const base = window.SubHub.API_BASE;
+  const base = (window.SubHub && window.SubHub.API_BASE) || 'https://api.subhub.ng/api';
   const send = () => fetch(base + path, {
     method,
     headers: {
@@ -77,7 +77,7 @@ async function link() {
     if (res.ok) localStorage.setItem(KEY, token);
     return res.ok;
   } catch (e) {
-    console.error('[push]', e);
+    alert('Push error: ' + e.message);
     return false;
   }
 }
