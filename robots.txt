@@ -1,0 +1,22 @@
+User-agent: *
+Allow: /
+Allow: /sign-up
+Allow: /login
+Allow: /about
+Allow: /download
+Allow: /cheap-data-nigeria
+Allow: /data-profit-calculator
+Allow: /faq
+Allow: /terms
+Allow: /privacy
+
+Disallow: /app
+Disallow: /app/
+Disallow: /verify-email
+Disallow: /reset-password
+Disallow: /404
+Disallow: /api/
+Disallow: /app/index
+Disallow: /app/index.html
+
+Sitemap: https://subhub.ng/sitemap.xml

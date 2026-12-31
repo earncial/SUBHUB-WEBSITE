@@ -5,20 +5,6 @@
 (function () {
 'use strict';
 
-/* ---- old Android WebView: flex "gap" check (adds .no-fg) + small polyfills ---- */
-(function(){
-  try {
-    var d = document.createElement('div');
-    d.style.cssText = 'display:flex;flex-direction:column;row-gap:1px;position:absolute;visibility:hidden';
-    d.innerHTML = '<i style="height:1px"></i><i style="height:1px"></i>';
-    document.body.appendChild(d);
-    if (d.offsetHeight !== 3) document.documentElement.classList.add('no-fg');
-    document.body.removeChild(d);
-    if (!String.prototype.padStart) String.prototype.padStart = function(n, c){ var t = String(this); c = c == null ? ' ' : String(c); while (t.length < n) t = c + t; return t; };
-    if (window.NodeList && !NodeList.prototype.forEach) NodeList.prototype.forEach = Array.prototype.forEach;
-  } catch (e) {}
-})();
-
 const API_BASE = 'https://api.subhub.ng/api';
 const REFRESH_ENDPOINT = '/auth/refresh-token';   // POST { refreshToken } -> { success, accessToken, refreshToken? }
 const HOME_URL = '/app/index.html';
@@ -44,18 +30,20 @@ const store = {
 
 /* state shared by login + signup */
 const app   = { busy:false };
-const state = { mode:'first', saved:null, editing:false };   // modes: first | bio | pw | signup
+const state = { mode:'first', saved:null, editing:false };
 
 function setLoading(btn, on){ btn.disabled = on; btn.classList.toggle('loading', on); }
 
-/* ---- vibration: every error calls this (needs VIBRATE permission in the Android app) ---- */
+/* ---- browser vibration (Vibration API; iPhone browsers do not support it) ---- */
 const ERR_VIB = [90, 50, 90, 50, 200];
 let lastVib = 0;
 function vibrate(p){
+  if (!navigator.vibrate) return;
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;  // browsers block it before the first tap
   const now = Date.now();
   if (now - lastVib < 450) return;       // a toast + a shake = one buzz, not two
   lastVib = now;
-  try { if (navigator.vibrate) navigator.vibrate(p || ERR_VIB); } catch(e){}
+  try { navigator.vibrate(p || ERR_VIB); } catch(e){}
 }
 function errorFeedback(target){
   target = target || $('card');
@@ -63,7 +51,7 @@ function errorFeedback(target){
   vibrate();
 }
 
-/* ---- toast (login style) ---- */
+/* ---- toast ---- */
 function showToast(title, msg, type, duration){
   type = type || 'info'; duration = duration || 3500;
   if (type === 'error' || type === 'warn') vibrate();
@@ -80,7 +68,7 @@ function showToast(title, msg, type, duration){
   close.setAttribute('aria-label','Dismiss'); close.innerHTML = ico('x');
   const bar = document.createElement('div'); bar.className = 'toast-bar'; bar.style.animationDuration = duration + 'ms';
 
-  el.appendChild(i); el.appendChild(body); el.appendChild(close); el.appendChild(bar);
+  el.append(i, body, close, bar);
   const dismiss = () => { if (el.classList.contains('out')) return; el.classList.add('out'); setTimeout(() => el.remove(), 260); };
   close.addEventListener('click', e => { e.stopPropagation(); dismiss(); });
   el.addEventListener('click', dismiss);

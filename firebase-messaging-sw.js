@@ -1,3 +1,5 @@
+// SubHub service worker: push notifications + offline page
+
 // Must come before importScripts
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
@@ -6,6 +8,45 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(clients.openWindow(new URL(link, self.location.origin).href));
 });
 
+/* ---------- Offline page ---------- */
+const CACHE = 'subhub-offline-v2';
+const OFFLINE_PAGE = '/offline.html';
+
+self.addEventListener('install', (event) => {
+  self.skipWaiting();
+  event.waitUntil(
+    caches.open(CACHE)
+      .then((cache) => cache.add(new Request(OFFLINE_PAGE, { cache: 'reload' })))
+      .catch((e) => console.warn('[sw] offline page not cached', e)) // push must still install
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(
+      keys
+        .filter((k) => k === 'pwabuilder-page' || (k.startsWith('subhub-offline-') && k !== CACHE))
+        .map((k) => caches.delete(k))
+    );
+    if (self.registration.navigationPreload) await self.registration.navigationPreload.enable();
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('fetch', (event) => {
+  if (event.request.mode !== 'navigate') return;
+  event.respondWith((async () => {
+    try {
+      return (await event.preloadResponse) || (await fetch(event.request));
+    } catch (error) {
+      const cached = await caches.match(OFFLINE_PAGE, { cacheName: CACHE });
+      return cached || Response.error();
+    }
+  })());
+});
+
+/* ---------- Push notifications ---------- */
 importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js');
 

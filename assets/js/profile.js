@@ -9,19 +9,6 @@ const settle = list => Promise.all(list.map(p => Promise.resolve(p).then(     //
   value => ({ status: 'fulfilled', value: value }),
   reason => ({ status: 'rejected', reason: reason })
 )));
-/* Flex "gap" (Chrome 84 and newer) is missing in old WebViews: the page adds the class "nogap" and the
-   CSS block for older phones uses margins instead. */
-(function () {
-  try {
-    const d = document.createElement('div');
-    d.style.cssText = 'display:flex;flex-direction:column;row-gap:1px;position:absolute;visibility:hidden';
-    d.appendChild(document.createElement('span')); d.appendChild(document.createElement('span'));
-    document.body.appendChild(d);
-    const ok = d.scrollHeight === 1;
-    document.body.removeChild(d);
-    if (!ok) document.documentElement.className += ' nogap';
-  } catch (e) {}
-})();
 
 /* ============================================================
    1. HELPERS + ICONS (all offline, no libraries)
@@ -53,9 +40,9 @@ const API_BASE = 'https://api.subhub.ng/api';
 const TOKEN_KEY = 'sh_access_token';
 const REFRESH_KEY = 'sh_refresh_token';
 const DEVICE_KEY = 'sh_device_id';     // the key app.js saves the install id under. It is sent as X-Device-Id so "This device" is marked
-const LOGIN_URL = '/index.html';
+const LOGIN_URL = '/login.html';
 const DASH_URL = '/app/index.html';
-const URLS = { root:'/', help:'https://subhub.ng/help.html', blog:'https://blog.subhub.ng', privacy:'https://subhub.ng/privacy', terms:'https://subhub.ng/terms', logo:'/logo.png' };
+const URLS = { root:'/', help:'/faq.html', blog:'https://blog.subhub.ng', privacy:'/privacy', terms:'/terms', logo:'/logo.png' };
 const EP = {
   refresh: '/auth/refresh-token',
   me: '/profile/me',
@@ -85,6 +72,7 @@ const P = {
   blog:'<path d="M4 5h13a1 1 0 0 1 1 1v13H6a2 2 0 0 1-2-2V5z"/><path d="M18 9h2v8a2 2 0 0 1-2 2"/><path d="M8 9h6M8 13h6"/>',
   star:'<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3z"/>',
   refresh:'<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>',
+  download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
   store:'<path d="M4 9l1.5-5h13L20 9"/><path d="M4 9a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0"/><path d="M5 12v8h14v-8"/>',
   code:'<path d="m8 8-5 4 5 4"/><path d="m16 8 5 4-5 4"/><path d="m14 5-4 14"/>',
   back:'<path d="M19 12H5M11 6l-6 6 6 6"/>', chev:'<path d="m9 6 6 6-6 6"/>', x:'<path d="M6 6l12 12M18 6 6 18"/>',
@@ -139,120 +127,53 @@ const P = {
 const ico = (n, cls) => '<svg class="i ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + (P[n] || '') + '</svg>';
 const fillIcons = root => (root || document).querySelectorAll('[data-ico]').forEach(e => { e.innerHTML = ico(e.dataset.ico); });
 
-/* ============================================================
-   2. NATIVE BRIDGES: the same ones the dashboard (app.js) and the login page use.
-   Every call is feature detected, so the page also works in a normal browser.
-     AndroidAuth       fingerprint. Slot 'login' keeps the refresh token, slot 'transaction' keeps the PIN.
-     AndroidClipboard  setText(text), getText(id)
-     AndroidFeedback   play('success' | 'error' | 'tap')
-     AndroidApp        notificationsEnabled(), openNotificationSettings(), openAppSettings(), refreshDone(), getVersion()
-============================================================ */
-const isApp = () => !!window.AndroidAuth;
-const BIO_OWNER_KEY = 'sh_bio_owner';      // keep the same as K.bioOwner in config.js (the login page remembers which account owns the fingerprint)
-
-/* ---- fingerprint (copied from app.js) ---- */
-function bioAvailable() { try { return !!(window.AndroidAuth && window.AndroidAuth.isBiometricAvailable && window.AndroidAuth.isBiometricAvailable()); } catch (e) { return false; } }
-function bioStatus() {
+/* 2. BROWSER FEATURES */
+const PK_KEY = 'sh_pk_pin', SALT = new TextEncoder().encode('subhub-pin-v1');
+const rnd = n => crypto.getRandomValues(new Uint8Array(n));
+const tag = () => {                       // same value as sessionTag() in app.js
   try {
-    if (!window.AndroidAuth) return 'no-bridge';
-    if (typeof window.AndroidAuth.biometricStatus === 'function') return String(window.AndroidAuth.biometricStatus() || 'unsupported');
-    return bioAvailable() ? 'ok' : 'unsupported';
-  } catch (e) { return 'unsupported'; }
-}
-const BIO_MSG = {
-  'no-bridge': 'Fingerprint works in the SubHub Android app.',
-  'none-enrolled': 'No fingerprint is saved on this phone yet. Add one in your phone settings, then try again.',
-  'no-hardware': "This phone doesn't support fingerprint.",
-  'hw-unavailable': 'Fingerprint is not available right now. Please try again in a moment.',
-  'weak-only': "This phone's fingerprint sensor can't be used to protect payments, so fingerprint isn't supported on this phone.",
-  'unsupported': "This phone doesn't support fingerprint."
+    const p = JSON.parse(atob(localStorage.getItem(TOKEN_KEY).split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    const id = String(p.id || p._id || p.userId || p.sub || '');
+    if (id) return id;
+  } catch (e) {}
+  return String(localStorage.getItem(REFRESH_KEY) || '').slice(-24);
 };
-function bioHas(slot) { try { return !!(window.AndroidAuth && window.AndroidAuth.hasBiometricCredential && window.AndroidAuth.hasBiometricCredential(slot)); } catch (e) { return false; } }
-function bioEnable(slot, secret, title, subtitle) {
-  return new Promise(resolve => {
-    const A = window.AndroidAuth;
-    if (!A) return resolve({ success: false, reason: 'no-bridge' });
-    if (typeof A.enableBiometricCredentialCb !== 'function') {        // older app build: no answer comes back, so look again after a moment
-      try { A.enableBiometricCredential(slot, secret, title, subtitle); } catch (e) { return resolve({ success: false, reason: 'error' }); }
-      setTimeout(() => resolve({ success: bioHas(slot), reason: 'legacy' }), 2500);
-      return;
-    }
-    const id = 'en_' + Date.now() + Math.random().toString(36).slice(2, 6);
-    const prev = window.__subhubEnableCallback;
-    let done = false, timer;
-    const finish = (res) => { if (done) return; done = true; clearTimeout(timer); window.__subhubEnableCallback = prev; resolve(res); };
-    timer = setTimeout(() => finish({ success: false, reason: 'timeout' }), 60000);
-    window.__subhubEnableCallback = function (cbId, success, reason) {
-      if (cbId === id) finish({ success: success === true || success === 'true', reason: reason });
-      else if (typeof prev === 'function') prev(cbId, success, reason);
-    };
-    try { A.enableBiometricCredentialCb(slot, secret, title, subtitle, id); } catch (e) { finish({ success: false, reason: 'error' }); }
-  });
-}
-const myUsername = () => String((S.user && S.user.username) || '').toLowerCase();
-const bioOwnerGet = () => { try { const v = localStorage.getItem(BIO_OWNER_KEY); return v == null ? '' : String(v).replace(/^"|"$/g, '').toLowerCase(); } catch (e) { return ''; } };
-const bioOwnerSet = () => { try { localStorage.setItem(BIO_OWNER_KEY, myUsername()); } catch (e) {} };
-const bioOwnerDel = () => { try { localStorage.removeItem(BIO_OWNER_KEY); } catch (e) {} };
-
-/* The page talks about 'login' and 'buy'. 'buy' is the 'transaction' slot of the app. */
 const Bio = {
-  available(){ return !!window.AndroidAuth; },                 // the rows always show in the app, tapping one explains if the phone cannot do it
-  enabled(k){
-    if (k === 'buy') return bioHas('transaction');
-    if (!bioHas('login')) return false;
-    const o = bioOwnerGet(); return !o || o === myUsername();    // a fingerprint saved for another account does not count
-  },
-  async enable(k, secret){
-    const st = bioStatus();
-    if (st !== 'ok') return { ok: false, message: BIO_MSG[st] || BIO_MSG.unsupported };
-    const login = k === 'login';
-    const sec = login ? rt() : String(secret || '');
-    if (!sec) return { ok: false, message: 'Please log in again, then try once more.' };
-    const r = await bioEnable(login ? 'login' : 'transaction', sec, login ? 'Turn on fingerprint login' : 'Enable fingerprint', login ? 'Confirm to log in faster next time' : 'Confirm to pay faster next time');
-    if (r.success) { if (login) bioOwnerSet(); return { ok: true, message: '' }; }
-    return { ok: false, message: r.reason === 'cancelled' ? '' : 'Could not turn on fingerprint. Please try again later.' };
-  },
-  disable(k){
-    try { window.AndroidAuth.disableBiometricCredential(k === 'buy' ? 'transaction' : 'login'); } catch (e) {}
-    if (k !== 'buy') bioOwnerDel();
+  available: () => !!(window.PublicKeyCredential && window.crypto && crypto.subtle),
+  enabled(k) { const s = readJSON(PK_KEY); return k === 'buy' && !!s && s.uid === tag(); },
+  disable() { store.del(PK_KEY); },
+  async enable(k, pin) {
+    try {
+      const c = await navigator.credentials.create({ publicKey: {
+        challenge: rnd(32), rp: { name: 'SubHub' },
+        user: { id: new TextEncoder().encode('pay:' + tag()), name: S.user.email || 'SubHub', displayName: S.user.fullName || 'SubHub' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required' },
+        extensions: { prf: {} } } });
+      const g = await navigator.credentials.get({ publicKey: {
+        challenge: rnd(32), userVerification: 'required',
+        allowCredentials: [{ type: 'public-key', id: c.rawId }],
+        extensions: { prf: { eval: { first: SALT } } } } });
+      const r = g.getClientExtensionResults().prf, raw = r && r.results && r.results.first;
+      if (!raw) return { ok: false, message: 'This browser does not support fingerprint payment.' };
+      const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']), iv = rnd(12);
+      const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(pin));
+      store.set(PK_KEY, JSON.stringify({ uid: tag(), id: Array.from(new Uint8Array(c.rawId)), iv: Array.from(iv), data: Array.from(new Uint8Array(data)) }));
+      return { ok: true };
+    } catch (e) { return { ok: false, message: e.name === 'NotAllowedError' ? '' : 'Could not turn on fingerprint.' }; }
   }
 };
-
-/* ---- clipboard (copied from app.js) ---- */
-function readClipboard() {
-  return new Promise(resolve => {
-    if (window.AndroidClipboard && typeof window.AndroidClipboard.getText === 'function') {
-      const id = 'clip_' + Date.now();
-      const prev = window.__subhubClipboardCallback;
-      let done = false, timer;
-      const finish = (t) => { if (done) return; done = true; clearTimeout(timer); window.__subhubClipboardCallback = prev; resolve(t == null ? null : String(t)); };
-      timer = setTimeout(() => finish(null), 1500);
-      window.__subhubClipboardCallback = function (cb, text) { if (cb === id) finish(text); else if (typeof prev === 'function') prev(cb, text); };
-      try { window.AndroidClipboard.getText(id); } catch (e) { finish(null); }
-      return;
-    }
-    if (navigator.clipboard && navigator.clipboard.readText) { navigator.clipboard.readText().then(t => resolve(t), () => resolve(null)); return; }
-    resolve(null);
-  });
-}
-
-/* ---- notifications and phone settings (same calls as app.js) ---- */
-function openAppSettings() {
-  try { if (window.AndroidApp && window.AndroidApp.openAppSettings) { window.AndroidApp.openAppSettings(); return; } } catch (e) {}
-  toast('Settings', 'Open your phone Settings, then Apps, SubHub, Permissions.', 'info');
-}
-function openNotifSettings() {
-  try { if (window.AndroidApp && window.AndroidApp.openNotificationSettings) { window.AndroidApp.openNotificationSettings(); return; } } catch (e) {}
-  openAppSettings();
-}
+const readClipboard = () => navigator.clipboard && navigator.clipboard.readText
+  ? navigator.clipboard.readText().catch(() => null) : Promise.resolve(null);
 const Push = {
-  present(){ return isApp(); },
-  status(){                                                    // the app cannot ask again after two refusals, so it is on ('granted') or off ('blocked')
-    try { return !(window.AndroidApp && window.AndroidApp.notificationsEnabled) || window.AndroidApp.notificationsEnabled() !== false ? 'granted' : 'blocked'; }
-    catch (e) { return 'granted'; }
+  present: () => 'Notification' in window,
+  status: () => !('Notification' in window) ? 'blocked' : Notification.permission === 'denied' ? 'blocked' : Notification.permission,
+  openSettings() {
+    if (!this.present()) return toast('Not supported', 'This browser has no notifications.', 'info');
+    if (Notification.permission === 'denied') return toast('Blocked', 'Allow notifications in your browser site settings.', 'info', 5000);
+    Notification.requestPermission().then(() => { renderPerm(); fillIcons($('permBanner')); });
   },
-  openSettings(){ openNotifSettings(); },
-  token(){                                                     // this phone's push token, saved by push-install.js, so "This phone" can be marked
+  token() {
     try {
       const l = JSON.parse(localStorage.getItem('subhubPushLink') || 'null'), i = JSON.parse(localStorage.getItem('subhubInstallSync') || 'null');
       return String((l && l.token) || (i && i.token) || '');
@@ -465,7 +386,6 @@ function feedback(type) {
   if (lastFb[type] && now - lastFb[type] < 80) return;
   lastFb[type] = now;
   try {
-    if (window.AndroidFeedback && window.AndroidFeedback.play) { window.AndroidFeedback.play(type); return; }
     if (navigator.vibrate) navigator.vibrate(type === 'error' ? [90, 50, 90, 50, 200] : type === 'success' ? [35, 60, 35] : 15);
   } catch (e) {}
 }
@@ -638,7 +558,7 @@ function renderSecurity(){
           row({ act:'pin', tint:'t-purple', icon:'key', title:u.transactionPinSet ? 'Change transaction PIN' : 'Create transaction PIN', sub:u.transactionPinSet ? '4-digit PIN that confirms your purchases' : 'Required before you can buy' }) +
           (u.transactionPinSet ? row({ act:'forgotPin', tint:'t-purple', icon:'key', title:'Forgot PIN', sub: !u.isVerified ? 'Verify your email first' : pinReset.get() ? 'Code sent. Tap to continue.' : 'We will send a 6-digit code to your email' }) : '');
   if (Bio.available()) {
-    h += swRow({ key:'bioLogin', tint:'t-green', icon:'finger', title:'Fingerprint login', sub:'Log in with your fingerprint', on:Bio.enabled('login') }) +
+    h +=
          swRow({ key:'bioBuy', tint:'t-amber', icon:'finger', title:'Fingerprint for purchases', sub:u.transactionPinSet ? 'Confirm purchases without typing your PIN' : 'Create a PIN first', on:Bio.enabled('buy') && u.transactionPinSet, disabled:!u.transactionPinSet });
   }
   $('secBanner').innerHTML = u.isVerified ? '' : '<div class="banner"><span class="ico">' + ico('mail') + '</span><p><b>Verify your email first</b><br>PIN reset codes are sent to your email, so it must be verified.</p><button class="mini" data-act="email">Verify</button></div>';
@@ -676,9 +596,9 @@ function renderPerm(){
   const b = $('permBanner');
   if (!Push.present()) { b.innerHTML = ''; return; }          // browser: nothing to ask here
   const p = Push.status();
-  if (p === 'granted') b.innerHTML = '<div class="banner ok"><span class="ico">' + ico('checkc') + '</span><p><b>Allowed on this phone</b><br>You will get alerts even when the app is closed.</p></div>';
-  else if (p === 'blocked') b.innerHTML = '<div class="banner bad"><span class="ico">' + ico('bell') + '</span><p><b>Blocked in phone settings</b><br>Turn them on in Android settings to get alerts.</p><button class="mini" data-act="openSettings">Open settings</button></div>';
-  else b.innerHTML = '<div class="banner"><span class="ico">' + ico('bell') + '</span><p><b>Notifications are off on this phone</b><br>Turn them on so you never miss a transaction.</p><button class="mini" data-act="askPerm">Turn on</button></div>';
+  if (p === 'granted') b.innerHTML = '<div class="banner ok"><span class="ico">' + ico('checkc') + '</span><p><b>Allowed on this browser</b><br>You will get alerts even when the app is closed.</p></div>';
+  else if (p === 'blocked') b.innerHTML = '<div class="banner bad"><span class="ico">' + ico('bell') + '</span><p><b>Blocked in browser settings</b><br>Turn them on in Browser settings to get alerts.</p><button class="mini" data-act="openSettings">Open settings</button></div>';
+  else b.innerHTML = '<div class="banner"><span class="ico">' + ico('bell') + '</span><p><b>Notifications are off on this browser</b><br>Turn them on so you never miss a transaction.</p><button class="mini" data-act="askPerm">Turn on</button></div>';
 }
 function lockedRow(o){                                   // a switch that is ON and cannot be changed
   return '<div class="row locked" role="switch" tabindex="0" data-locked="' + o.key + '" aria-checked="true" aria-readonly="true"><span class="ico ' + o.tint + '">' + ico(o.icon) + '</span><span class="row-main"><b>' + o.title + '</b><small>' + o.sub + '</small></span><span class="row-end">' + ico('lock') + '</span></div>';
@@ -722,11 +642,11 @@ function renderHelp(){
     linkRow(URLS.blog, 't-blue', 'blog', 'Blog', 'Tips, guides and news from SubHub', true) +
     linkRow('https://wa.me/2347040495661', 't-green', 'message', 'Contact support', 'Chat with us on WhatsApp', true) +
     linkRow('mailto:support@subhub.ng', 't-blue', 'mail', 'Email us', 'support@subhub.ng', false) +
-    linkRow(PLAY, 't-purple', 'refresh', 'Check for update', 'Open SubHub on Google Play', true) +
+    linkRow(PLAY, 't-purple', 'download', 'Download Android App', 'Get SubHub on Google Play', true) +
     linkRow(PLAY, 't-amber', 'star', 'Rate us', 'Leave a review on Google Play', true);
   $('legalList').innerHTML =
     linkRow(URLS.privacy, 't-gray', 'doc', 'Privacy policy', 'How we handle your data', false) +
-    linkRow(URLS.terms, 't-gray', 'doc', 'Terms of use', 'Rules for using SubHub', false);
+    linkRow(URLS.terms, 't-gray', 'doc', 'Terms of service', 'Rules for using SubHub', false);
   $('verLine').textContent = 'SubHub ' + APP_VERSION + ' \u00B7 by Earncial Global';
 }
 
@@ -892,9 +812,9 @@ $('fileInput').addEventListener('change', e => {
 function strengthOf(pw){ let s = 0; if (pw.length >= 8) s++; if (/[A-Z]/.test(pw)) s++; if (/[0-9]/.test(pw)) s++; if (/[^A-Za-z0-9]/.test(pw)) s++; return s; }
 function pwField(id, label, ph, ac){ return '<div class="field"><label for="' + id + '">' + label + '</label><div class="input-wrap">' + ico('lock') + '<input class="input" type="password" id="' + id + '" placeholder="' + ph + '" autocomplete="' + ac + '"><button type="button" class="eye" data-eye="' + id + '" aria-label="Show password">' + ico('eye') + '</button></div></div>'; }
 function changePassword(){
-  const s = sheet('<h3>Change password</h3><p class="lead">You will stay logged in on this phone.</p>' + pwField('cpOld', 'Current password', 'Enter current password', 'current-password') +
+  const s = sheet('<h3>Change password</h3><p class="lead">You will stay logged in on this browser.</p>' + pwField('cpOld', 'Current password', 'Enter current password', 'current-password') +
     pwField('cpNew', 'New password', 'Min. 8 characters', 'new-password') + '<div class="strength" id="cpBar"><span></span><span></span><span></span><span></span></div><div class="strength-lbl" id="cpLbl"></div>' +
-    '<div style="height:10px"></div>' + pwField('cpNew2', 'Re-enter new password', 'Re-enter new password', 'new-password') + '<div class="form-err" id="cpErr" role="alert"></div>' + btnHtml('cpSave', 'Update password') + '<button type="button" class="linkbtn mut" id="cpForgot">Forgot your current password?</button>');
+    '<div style="height:10px"></div>' + pwField('cpNew2', 'Re-enter new password', 'Re-enter new password', 'new-password') + '<div class="form-err" id="cpErr" role="alert"></div>' + btnHtml('cpSave', 'Update password') + '<button type="button" class="linkbtn mut" id="cpForgot"><a href="/login.html" style="color:#00aaff";>Forgot your current password?</a></button>');
   s.sh.querySelectorAll('[data-eye]').forEach(b => b.addEventListener('click', () => { const i = $(b.dataset.eye), h = i.type === 'password'; i.type = h ? 'text' : 'password'; b.innerHTML = ico(h ? 'eyeoff' : 'eye'); }));
   $('cpNew').addEventListener('input', () => { const sc = $('cpNew').value ? strengthOf($('cpNew').value) : 0; $('cpBar').className = 'strength' + (sc ? ' s' + sc : ''); $('cpLbl').textContent = ['', 'Weak', 'Fair', 'Good', 'Strong'][sc]; });
   const showErr = m => { $('cpErr').textContent = m; $('cpErr').classList.add('show'); vibrate(); };
@@ -1098,12 +1018,12 @@ const deliveredCount = d => {                              // how many devices t
 };
 function testPush(){
   const NONE = {
-    app:'No phone is registered for notifications yet. Open the SubHub app, allow notifications and try again.',
+    app:'No phone is registered for notifications yet. Open or download the SubHub app, allow notifications and try again.',
     web:'No browser is registered for notifications yet.',
     both:'No device is registered for notifications yet. Open the SubHub app and allow notifications.'
   };
   const matching = t => S.devices.filter(d => t === 'both' || (t === 'web' ? d.platform === 'web' : d.platform !== 'web'));
-  let target = lastTest.target || (Push.present() ? 'app' : 'web');
+  let target = lastTest.target || (Push.present() ? 'web' : 'app');
   const opts = [['app', 'Phone app'], ['web', 'Website'], ['both', 'Both']];
   const s = sheet('<h3>Send a test notification</h3><p class="lead">Check that alerts reach your devices. You choose where it goes and what it says.</p>' +
     '<div class="field"><label>Send to</label><div class="seg" id="tsSeg">' + opts.map(o => '<button type="button" data-v="' + o[0] + '" class="' + (target === o[0] ? 'on' : '') + '">' + o[1] + '</button>').join('') + '</div></div>' +
@@ -1154,7 +1074,7 @@ function logoutAll(){
     action: async () => { await pushUnlink(); await API.logout(true); } }).then(ok => { if (ok) endLocal(); });
 }
 function logoutHere(){
-  confirmSheet({ icon:'logout', title:'Log out?', text:'You can log in again with your password or fingerprint.', yes:'Log out',
+  confirmSheet({ icon:'logout', title:'Log out?', text:'You can log in again with your password.', yes:'Log out',
     action: async () => {
       if (typeof window.subhubLogout === 'function') { clearCache(); await window.subhubLogout(); return; }     // same logout as the dashboard (logout.js)
       await pushUnlink();
@@ -1178,20 +1098,9 @@ const HANDLERS = {
   rmDevice: t => { const tk = t.dataset.t, d = S.devices.find(x => x.token === tk); confirmSheet({ icon:'bell', tone:'brand', title:'Stop notifications here?', text:(d ? (d.label || 'This device') : 'This device') + ' will stop receiving notifications until it logs in again.', yes:'Remove device', action: async () => { await API.removeDevice(tk); renderDevices(); fillIcons($('notifDevices')); } }).then(ok => ok && toast('Device removed', '', 'success')); }
 };
 function copy(text, msg) {
-  text = String(text == null ? '' : text);
-  let ok = false;
-  try { if (window.AndroidClipboard && window.AndroidClipboard.setText) { window.AndroidClipboard.setText(text); ok = true; } } catch (e) {}
-  if (!ok) {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text; ta.setAttribute('readonly', '');
-      ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px';
-      document.body.appendChild(ta); ta.focus(); ta.select(); ta.setSelectionRange(0, text.length);
-      ok = document.execCommand('copy'); document.body.removeChild(ta);
-    } catch (e) { ok = false; }
-  }
-  if (!ok && navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(() => toast(msg || 'Copied', '', 'success', 2000), () => toast('Copy it by hand', text, 'info', 4500)); return; }
-  if (ok) toast(msg || 'Copied', '', 'success', 2000); else toast('Copy it by hand', text, 'info', 4500);
+  const fail = () => toast('Copy it by hand', String(text), 'info', 4500);
+  if (!navigator.clipboard) return fail();
+  navigator.clipboard.writeText(String(text)).then(() => toast(msg || 'Copied', '', 'success', 2000), fail);
 }
 
 document.addEventListener('click', e => {
@@ -1239,34 +1148,26 @@ function route(){
 function openSection(n){ pushed++; location.hash = n; }
 function backToMain(){ if (pushed > 0) { pushed--; history.back(); } else { history.replaceState(null, '', location.pathname + location.search); route(); } }
 window.addEventListener('hashchange', route);
-/* Same hooks as the dashboard (app.js). Back: true = the page closed something, false = the app goes back as usual. */
-window.__subhubHandleBack = () => {
-  if (procN) return true;                                                  // the loader is showing: ignore Back
-  if (openOv) { if (!openOv.locked) openOv.close(); return true; }
-  if (cur !== 'main') { backToMain(); return true; }
-  return false;
-};
-window.SubHubBack = window.__subhubHandleBack;
-/* pull to refresh: data is replaced in place, the page never reloads */
-window.__subhubRefresh = function () {
-  const busy = saveTimer || Object.keys(pending).length;
-  settle([API.profile(), busy ? Promise.resolve() : API.settings().then(x => { S.settings = x; view.settings = clone(x); lastGood = clone(x); }), API.sessions(), API.devices()])
-    .then(() => { if (S.user) renderAll(false); })
-    .catch(() => {})
-    .then(() => { try { if (window.AndroidApp && window.AndroidApp.refreshDone) window.AndroidApp.refreshDone(); } catch (e) {} });
-  return true;
-};
-/* the user came back to the app (for example from the phone settings) */
-window.__subhubAppResumed = function () {
-  try {
-    if (!S.user) return;
-    renderPerm(); fillIcons($('permBanner'));
-    renderSecurity(); fillIcons($('securityList'));
-    revalidate();
-    if (pinReset.get() && !openOv && !procN) forgotPin();
-  } catch (e) {}
-};
-window.__subhubPinReset = function () { try { if (S.user && pinReset.get() && !openOv && !procN) forgotPin(); } catch (e) {} };
+let skipping = false;
+function syncBack() {
+  if (skipping) return;
+  const open = !!(procN || openOv), guarded = !!(history.state && history.state.sh);
+  if (open) { if (!guarded) history.pushState({ sh: 1 }, ''); }
+  else if (guarded) { skipping = true; history.back(); }
+}
+window.addEventListener('popstate', () => {
+  if (skipping) skipping = false;
+  else if (!procN && openOv && !openOv.locked) openOv.close();
+  setTimeout(syncBack, 0);
+});
+new MutationObserver(syncBack).observe(document.body, { childList: true });
+function resume() {
+  if (document.hidden || !S.user) return;
+  renderPerm(); fillIcons($('permBanner')); revalidate();
+  if (pinReset.get() && !openOv && !procN) forgotPin();
+}
+document.addEventListener('visibilitychange', resume);
+window.addEventListener('online', resume);
 
 /* ============================================================
    8. START

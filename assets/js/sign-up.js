@@ -1,18 +1,18 @@
 /* ============================================================
    SubHub — sign-up.js
-   Signup section of the login page (same card, same look).
-   Needs config.js and login.js loaded first.
+   Standalone sign-up page. Needs config.js only.
 ============================================================ */
 (function () {
 'use strict';
-const { $, ico, setLoading, vibrate, errorFeedback, showToast, apiCall, loaderShow, procHide, errorSheet, app } = window.SubHub;
+const { $, setIcon, setLoading, errorFeedback, showToast, apiCall, proc, loaderShow, procHide, errorSheet, app } = window.SubHub;
+const LOGIN_URL = '/login';
 
 const su = { name:$('suName'), user:$('suUser'), email:$('suEmail'), phone:$('suPhone'), pass:$('suPass'), confirm:$('suConfirm'), ref:$('suRef'), terms:$('suTerms') };
 const suErrEl = { name:$('suNameErr'), user:$('suUserErr'), email:$('suEmailErr'), phone:$('suPhoneErr'), pass:$('suPassErr'), confirm:$('suConfirmErr') };
 
 function suBad(k, msg){ su[k].classList.add('invalid'); suErrEl[k].textContent = msg; suErrEl[k].classList.add('show'); return false; }
 function suGood(k){ su[k].classList.remove('invalid'); suErrEl[k].classList.remove('show'); return true; }
-function suEmpty(k, strict, msg){ if (strict) return suBad(k, msg); su[k].classList.remove('invalid'); suErrEl[k].classList.remove('show'); return false; }
+function suEmpty(k, strict, msg){ if (strict) return suBad(k, msg); suGood(k); return false; }
 
 function vName(strict){
   const v = su.name.value.trim();
@@ -24,50 +24,21 @@ function vName(strict){
   return suGood('name');
 }
 
-const RESERVED = ['admin','administrator','test','user','subhub','support','earncial','demo','root','system','moderator','help','info','contact','webmaster','noreply','no-reply','abuse','security','studio','reseller','data','airtime','nigeria','company','subhubng','subhub.ng','api','ceo','owner','founder','superadmin','superuser','sysadmin','operator',
-'backend','frontend','server','database','devops',
-'apiadmin','administrator1','staff','team','official',
-'verified','verification','bot','automation','service','earncialglobal','earncial_global','subhubglobal',
-'subhub_official','subhubofficial','subhub_support',
-'subhub_team','subhub_admin','subhub_help',
-'earncial_support','earncial_admin','earncialofficial','payment','payments','wallet','billing','finance',
-'financial','transaction','transactions','deposit',
-'withdrawal','withdraw','refund','bank','banking',
-'paystack','monnify','flutterwave','mail','email','mailer','postmaster','notifications',
-'notification','newsletter','feedback','enquiries',
-'hello','customerservice','customer_support',
-'customer-care','legal','privacy','terms','official_account','verified_account','moderation',
-'trust','safety','complaints','report','reporting',
-'government','police','security_team','staff_member','www','ftp','smtp','imap','pop','cdn','static',
-'assets','uploads','files','media','public',
-'private','internal','dashboard','panel','portal',
-'status','health','metrics','logs','debug'];
-let uTimer, uSeq = 0, uAvail = false, uChecked = '', uChecking = false;
-function uStatus(kind){
-  const s = $('suUserStatus'); s.className = 'status' + (kind === 'ok' ? ' ok' : kind === 'bad' ? ' bad' : '');
-  s.innerHTML = kind === 'ok' ? ico('checkcircle') : kind === 'bad' ? ico('xcircle') : kind === 'wait' ? '<span class="mini-spin"></span>' : '';
-}
+const RESERVED = ('admin administrator test user subhub support earncial demo root system moderator help info contact webmaster noreply no-reply abuse security studio reseller data airtime nigeria company subhubng subhub.ng api ceo owner founder superadmin superuser sysadmin operator ' +
+  'backend frontend server database devops apiadmin administrator1 staff team official verified verification bot automation service earncialglobal earncial_global subhubglobal ' +
+  'subhub_official subhubofficial subhub_support subhub_team subhub_admin subhub_help earncial_support earncial_admin earncialofficial payment payments wallet billing finance ' +
+  'financial transaction transactions deposit withdrawal withdraw refund bank banking paystack monnify flutterwave mail email mailer postmaster notifications notification newsletter feedback enquiries ' +
+  'hello customerservice customer_support customer-care legal privacy terms official_account verified_account moderation trust safety complaints report reporting ' +
+  'government police security_team staff_member www ftp smtp imap pop cdn static assets uploads files media public private internal dashboard panel portal status health metrics logs debug').split(' ');
+
 function vUser(strict){
   const v = su.user.value.trim().toLowerCase();
-  clearTimeout(uTimer); uAvail = false; uChecked = ''; uChecking = false; uSeq++;
-  uStatus('');
   if (!v) return suEmpty('user', strict, 'Choose a username.');
-  if (v.length < 3)  { uStatus('bad'); return suBad('user', 'Username must be at least 3 characters.'); }
-  if (!/^[a-z0-9_]+$/.test(v)) { uStatus('bad'); return suBad('user', 'Only letters, numbers and underscore allowed.'); }
-  if (/^[0-9_]/.test(v)) { uStatus('bad'); return suBad('user', 'Username cannot start with a number or underscore.'); }
-  if (RESERVED.includes(v)) { uStatus('bad'); return suBad('user', 'This username is reserved. Choose another.'); }
-
-  suGood('user'); uStatus('wait'); uChecking = true;
-  const seq = uSeq;
-  uTimer = setTimeout(async () => {
-    const d = await apiCall('/auth/check-username/' + encodeURIComponent(v));
-    if (seq !== uSeq) return;
-    uChecking = false;
-    if (d && d.network) { uStatus(''); suBad('user', 'Could not check username. Check your connection.'); vibrate(); }
-    else if (d && d.available) { uStatus('ok'); suGood('user'); uAvail = true; uChecked = v; }
-    else { uStatus('bad'); suBad('user', 'Username is taken. Try another.'); vibrate(); }
-  }, 600);
-  return false;      // result arrives later
+  if (v.length < 3) return suBad('user', 'Username must be at least 3 characters.');
+  if (!/^[a-z0-9_]+$/.test(v)) return suBad('user', 'Only letters, numbers and underscore allowed.');
+  if (/^[0-9_]/.test(v)) return suBad('user', 'Username cannot start with a number or underscore.');
+  if (RESERVED.includes(v)) return suBad('user', 'This username is reserved. Choose another.');
+  return suGood('user');
 }
 
 function vEmail(strict){
@@ -110,8 +81,13 @@ su.user.addEventListener('input', function(){ const p = this.selectionStart, l =
 su.email.addEventListener('input', () => vEmail(false)); su.email.addEventListener('blur', () => vEmail(false));
 su.phone.addEventListener('input', function(){
   let d = this.value.replace(/\D/g, '');
-  if (d.indexOf('234') === 0 && d.length > 11) d = '0' + d.slice(3);          // +234 801... pasted -> 0801...
+  if (d.indexOf('234') === 0 && d.length > 11) d = '0' + d.slice(3);
   this.value = d.slice(0, 11); vPhone(false);
+});
+su.phone.addEventListener('paste', e => {          // maxlength would cut a pasted +234 number
+  let d = e.clipboardData.getData('text').replace(/\D/g, '');
+  if (d.indexOf('234') !== 0) return;
+  e.preventDefault(); su.phone.value = ('0' + d.slice(3)).slice(0, 11); vPhone(false); saveDraft();
 });
 su.pass.addEventListener('input', () => { vPass(false); if (su.confirm.value) vConfirm(false); });
 su.confirm.addEventListener('input', () => vConfirm(false));
@@ -124,17 +100,12 @@ async function handleSignUp(e){
   if (app.busy) return;
   suFormError('');
 
-  const okName = vName(true), okEmail = vEmail(true), okPhone = vPhone(true), okPass = vPass(true), okConf = vConfirm(true), okTerms = vTerms();
+  const okName = vName(true), okUser = vUser(true), okEmail = vEmail(true), okPhone = vPhone(true), okPass = vPass(true), okConf = vConfirm(true), okTerms = vTerms();
   const uname = su.user.value.trim().toLowerCase();
-  let okUser = false;
-  if (uAvail && uChecked === uname) okUser = true;
-  else if (!uname) suBad('user', 'Choose a username.');
-  else if (uChecking) suBad('user', 'Checking username, please wait a moment.');
-  else if (!su.user.classList.contains('invalid')) suBad('user', 'Username is not available.');
 
   if (!(okName && okUser && okEmail && okPhone && okPass && okConf && okTerms)) {
     errorFeedback($('card'));
-    const first = document.querySelector('#signupForm .input.invalid') || ($('suTermsErr').classList.contains('show') ? $('suTermsErr') : null);
+    const first = document.querySelector('#signupForm .input.invalid') || (!okTerms ? $('suTermsErr') : null);
     if (first) first.scrollIntoView({ behavior:'smooth', block:'center' });
     return;
   }
@@ -146,38 +117,26 @@ async function handleSignUp(e){
   const ref = su.ref.value.trim().toLowerCase(); if (ref) payload.referredBy = ref;
 
   const data = await apiCall('/auth/signup', { method:'POST', body:JSON.stringify(payload) });
-  app.busy = false; setLoading(btn, false); procHide();
+  procHide();
 
   if (!data || !data.success) {
-    const msg = (data && data.message) || 'Registration failed. Please try again.';
-    errorSheet('Sign up failed', msg);
+    app.busy = false; setLoading(btn, false);
+    errorSheet('Sign up failed', (data && data.message) || 'Registration failed. Please try again.');
     return;
   }
 
-  resetSignup();
-  window.SubHubLogin.showLoginWith(uname);
-  showToast('Account created', 'Check your email to verify it, redirecting to log in.', 'success', 4500);
+  try { sessionStorage.removeItem(DRAFT); } catch (e) {}
+  showToast('Account created', 'Check your email to verify it. Taking you to log in.', 'success', 3000);
+  setTimeout(() => location.assign(LOGIN_URL + '?u=' + encodeURIComponent(uname)), 2500);
 }
 
-function resetSignup(){
-  try { sessionStorage.removeItem(DRAFT); } catch (e) {}
-  $('signupForm').reset();
-  Object.keys(su).forEach(k => { if (suErrEl[k]) suGood(k); });
-  uStatus(''); uAvail = false; uChecked = ''; uChecking = false; uSeq++; clearTimeout(uTimer);
-  updateStrength(); $('suTermsErr').classList.remove('show'); suFormError('');
-  checkRefParam();
-}
 function checkRefParam(){
   const ref = new URLSearchParams(location.search).get('ref');
   if (ref && ref.trim()) {
     $('suRefGroup').hidden = false; su.ref.value = ref.trim().toLowerCase(); su.ref.disabled = true;
-    const wrap = su.ref.parentElement;
-    if (!wrap.querySelector('.badge')) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = 'Invited'; wrap.appendChild(b); }
+    const b = document.createElement('span'); b.className = 'badge'; b.textContent = 'Invited'; su.ref.parentElement.appendChild(b);
   }
 }
-
-$('signupForm').addEventListener('submit', handleSignUp);
-checkRefParam();
 
 /* ---- email typo hint (gmial.com -> gmail.com) ---- */
 const TYPOS = { 'gmial.com':'gmail.com', 'gmai.com':'gmail.com', 'gmail.co':'gmail.com', 'gamil.com':'gmail.com', 'gmal.com':'gmail.com', 'gmail.con':'gmail.com', 'gmaill.com':'gmail.com',
@@ -186,7 +145,7 @@ function emailHint(){
   let h = $('suEmailHint');
   const v = su.email.value.trim().toLowerCase(), at = v.lastIndexOf('@'), fix = at > 0 ? TYPOS[v.slice(at + 1)] : null;
   if (!fix) { if (h) h.hidden = true; return; }
-  if (!h) { h = document.createElement('div'); h.id = 'suEmailHint'; h.className = 'email-hint'; suErrEl.email.parentNode.insertBefore(h, suErrEl.email.nextSibling); }
+  if (!h) { h = document.createElement('div'); h.id = 'suEmailHint'; h.className = 'email-hint'; suErrEl.email.after(h); }
   const sug = v.slice(0, at + 1) + fix;
   h.hidden = false; h.innerHTML = 'Did you mean <button type="button" class="link" id="suEmailFix"></button>?';
   const b = $('suEmailFix'); b.textContent = sug;
@@ -194,7 +153,7 @@ function emailHint(){
 }
 su.email.addEventListener('blur', emailHint);
 
-/* ---- keep what was typed (not the password) if the user leaves to read the Terms or Privacy page ---- */
+/* ---- keep what was typed (not the password) while reading Terms / Privacy ---- */
 const DRAFT = 'sh_su_draft';
 function saveDraft(){ try { sessionStorage.setItem(DRAFT, JSON.stringify({ name:su.name.value, user:su.user.value, email:su.email.value, phone:su.phone.value, ref:su.ref.value, terms:su.terms.checked })); } catch (e) {} }
 function restoreDraft(){
@@ -206,8 +165,22 @@ function restoreDraft(){
     if (su.name.value) vName(false); if (su.user.value) vUser(false); if (su.email.value) vEmail(false); if (su.phone.value) vPhone(false);
   } catch (e) {}
 }
+
+/* ---- page controls (these used to live in login.js) ---- */
+document.querySelectorAll('[data-eye]').forEach(btn => btn.addEventListener('click', () => {
+  const inp = $(btn.dataset.eye), hide = inp.type === 'password';
+  inp.type = hide ? 'text' : 'password';
+  setIcon(btn.querySelector('svg'), hide ? 'eyeoff' : 'eye');
+  btn.setAttribute('aria-label', hide ? 'Hide password' : 'Show password');
+}));
+proc.btn.addEventListener('click', procHide);
+$('procClose').addEventListener('click', procHide);
+proc.ov.addEventListener('click', e => { if (e.target === proc.ov && !proc.box.hidden) procHide(); });
+$('procLogo').addEventListener('error', () => { $('procLogo').hidden = true; $('procFb').hidden = false; });
+
+$('signupForm').addEventListener('submit', handleSignUp);
 $('signupForm').addEventListener('input', saveDraft);
 su.terms.addEventListener('change', saveDraft);
-Array.prototype.forEach.call(document.querySelectorAll('.terms a'), a => a.addEventListener('click', () => { saveDraft(); try { sessionStorage.setItem('sh_su_return', '1'); } catch (e) {} }));
+checkRefParam();
 restoreDraft();
 })();

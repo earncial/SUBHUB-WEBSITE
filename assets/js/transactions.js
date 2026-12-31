@@ -1,9 +1,5 @@
 /* ============================================================================
-   SubHub  |  transactions.js   (ES5, runs on old and new Android WebView)
-
-   Native bridges (all feature detected): AndroidShare, AndroidDownload,
-   AndroidClipboard, AndroidFeedback, AndroidApp.refreshDone.
-   Page hooks: __subhubHandleBack, SubHubBack, __subhubRefresh, __subhubAppResumed.
+   SubHub  |  transactions.js
 
    BACKEND:  GET /transactions?page&limit   and   GET /transactions/:requestId
    The page loads ALL transactions once (50 per request, 3 at a time), keeps
@@ -17,10 +13,10 @@
 ============================================================================ */
 var API_BASE = 'https://api.subhub.ng/api';
 var TOKEN_KEY = 'sh_access_token', REFRESH_KEY = 'sh_refresh_token', DEVICE_KEY = 'sh_device_id';
-var LOGIN_URL = '/', DASH_URL = '/app/index.html', REPORT_URL = '/app/report.html';
+var LOGIN_URL = '/login.html', DASH_URL = '/app/index.html', REPORT_URL = '/app/report.html';
 var LOGO_URL = '/logo.png', LOGO_VER = '1';             // change LOGO_VER when you replace a logo file, so phones reload it
 var NETLOGO = { mtn:'/assets/images/mtn.png', airtel:'/assets/images/airtel.png', glo:'/assets/images/glo.png', '9mobile':'/assets/images/9mobile.png' };
-var CABLELOGO = { dstv:'/assets/images/cable/dstv.png', gotv:'/assets/images/cable/gotv.png', startimes:'/assets/images/cable/startimes.png' };
+var CABLELOGO = { dstv:'/assets/images/cables/dstv.png', gotv:'/assets/images/cables/gotv.png', startimes:'/assets/images/cables/startimes.png' };
 var EP = { refresh:'/auth/refresh-token', list:'/transactions', one:function (ref) { return '/transactions/' + encodeURIComponent(ref); } };
 var LIMIT = 50, MAX_PAGES = 40, CONCURRENCY = 3, CHUNK = 30, CACHE_MAX = 500, PDF_MAX = 300;
 var POLL_MS = 15000, POLL_MAX = 24;
@@ -33,6 +29,8 @@ function buyAgainUrl(D) {
   return DASH_URL + '?buy=' + encodeURIComponent(D.type) +
     (D.product.network ? '&network=' + encodeURIComponent(D.product.network) : '') +
     (D.benef && D.benef.value ? '&to=' + encodeURIComponent(D.benef.value) : '') +
+    (D.type === 'airtime' ? '&amount=' + encodeURIComponent(D.amount) : '') +
+    (D.product.planType ? '&planType=' + encodeURIComponent(D.product.planType) : '') +
     (D.product.name ? '&plan=' + encodeURIComponent(D.product.name) : '');
 }
 
@@ -161,7 +159,6 @@ function feedback(type) {
   if (lastFb[type] && now - lastFb[type] < 80) return;
   lastFb[type] = now;
   try {
-    if (window.AndroidFeedback && window.AndroidFeedback.play) { window.AndroidFeedback.play(type); return; }
     if (navigator.vibrate) navigator.vibrate(type === 'error' ? [90, 50, 90, 50, 200] : type === 'success' ? [35, 60, 35] : 15);
   } catch (e) {}
 }
@@ -207,19 +204,10 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { if
 
 function copy(text, msg) {
   text = String(text == null ? '' : text);
-  var ok = false;
-  try { if (window.AndroidClipboard && window.AndroidClipboard.setText) { window.AndroidClipboard.setText(text); ok = true; } } catch (e) {}
-  if (!ok) {
-    try {
-      var ta = document.createElement('textarea');
-      ta.value = text; ta.setAttribute('readonly', '');
-      ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px';
-      document.body.appendChild(ta); ta.focus(); ta.select(); ta.setSelectionRange(0, text.length);
-      ok = document.execCommand('copy'); document.body.removeChild(ta);
-    } catch (e2) { ok = false; }
-  }
-  if (!ok && navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(function () { toast(msg || 'Copied', '', 'success', 2000); }, function () { toast('Copy it by hand', text, 'info', 4500); }); return; }
-  if (ok) toast(msg || 'Copied', '', 'success', 2000); else toast('Copy it by hand', text, 'info', 4500);
+  function ok() { toast(msg || 'Copied', '', 'success', 2000); }
+  function fail() { toast('Copy it by hand', text, 'info', 4500); }
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fail);
+  else fail();
 }
 
 /* ============================================================================
@@ -742,7 +730,6 @@ function onReceiptClick(e) {
 ============================================================================ */
 function csvOf(rows) { return '\uFEFF' + rows.map(function (r) { return r.map(function (v) { v = String(v == null ? '' : v); if (/^\d{9,}$/.test(v)) v = '\t' + v; return '"' + v.replace(/"/g, '""') + '"'; }).join(','); }).join('\n'); }
 function downloadFile(url, name, b64, mime) {
-  if (window.AndroidDownload) { window.AndroidDownload.saveFile(b64, name, mime); toast('Saved', 'Look in your Downloads folder.', 'success'); return; }
   var a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); document.body.removeChild(a); toast('Downloaded', name, 'success');
 }
 function saveText(name, text, mime) { var b64 = btoa(unescape(encodeURIComponent(text))); downloadFile('data:' + mime + ';base64,' + b64, name, b64, mime); }
@@ -880,10 +867,14 @@ function shareReceipt(D) {
   receiptCanvasP(D).then(function (c) {
     hide();
     var url = c.toDataURL('image/png'), b64 = url.split(',')[1], name = 'subhub-receipt-' + D.ref + '.png';
-    if (window.AndroidShare) { window.AndroidShare.shareImage(b64, name); return; }
     try {
       var f = new File([dataUrlToBlob(url)], name, { type: 'image/png' });
-      if (navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], title: 'SubHub receipt' }); return; }
+      if (navigator.canShare && navigator.canShare({ files: [f] })) {
+  navigator.share({ files: [f], title: 'SubHub receipt' }).catch(function (e) {
+    if (e.name !== 'AbortError') downloadFile(url, name, b64, 'image/png');
+  });
+  return;
+}
     } catch (e) { if (e && e.name === 'AbortError') return; }
     downloadFile(url, name, b64, 'image/png');
   }, function () { hide(); toast('Could not create receipt', 'Please try again.', 'error'); });
@@ -1055,26 +1046,29 @@ function applyTheme(d) { document.documentElement.setAttribute('data-theme', d ?
 $('themeBtn').addEventListener('click', function () { applyTheme(document.documentElement.getAttribute('data-theme') !== 'dark'); });
 document.addEventListener('click', function (e) { if (closest(e.target, 'button,.tx,.opt,.dl-o,.cp')) feedback('tap'); }, true);
 
-/* ============================================================================
-   14. ANDROID APP HOOKS (same names as the dashboard and profile pages)
-============================================================================ */
-window.__subhubHandleBack = function () {
-  if (procN) return true;                                          // something is being prepared: ignore Back
-  if (openCtl) { if (!openCtl.locked) openCtl.close(); return true; }
-  if (rcOpen) { closeReceipt(); return true; }
-  return false;                                                    // nothing to close: the app goes back as usual
-};
-window.SubHubBack = window.__subhubHandleBack;
-window.__subhubRefresh = function () {
-  var done = function () { try { if (window.AndroidApp && window.AndroidApp.refreshDone) window.AndroidApp.refreshDone(); } catch (e) {} };
-  (state === 'loading' ? Promise.resolve() : (state = 'idle', loadAll())).then(done, done);
-  return true;
-};
-window.__subhubAppResumed = function () {
-  if (!ready) return;
+/* 14. BROWSER: BACK BUTTON AND RESUME */
+var skipping = false;
+function anyOpen() { return !!(procN || openCtl || rcOpen); }
+function sync() {
+  if (skipping) return;
+  var guarded = !!(history.state && history.state.sh);
+  if (anyOpen()) { if (!guarded) history.pushState({ sh: 1 }, ''); }
+  else if (guarded) { skipping = true; history.back(); }
+}
+window.addEventListener('popstate', function () {
+  if (skipping) skipping = false;
+  else if (!procN) { if (openCtl) openCtl.close(); else if (rcOpen) closeReceipt(); }
+  setTimeout(sync, 0);
+});
+new MutationObserver(sync).observe(document.body, { childList: true });
+setTimeout(sync, 0);
+function resume() {
+  if (document.visibilityState !== 'visible' || !ready) return;
   syncLatest();
   if (rcOpen && rcOpen.D && rcOpen.D.status === 'pending') refreshReceipt(true);
-};
+}
+document.addEventListener('visibilitychange', resume);
+window.addEventListener('online', resume);
 
 /* ============================================================================
    15. START

@@ -10,15 +10,6 @@
      new       /notifications  /content/dashboard  /loan/eligibility
    Change any endpoint name in the EP block below, nothing else needs touching.
 ============================================================================ */
-/* small polyfills for old Android WebViews (Android 7 to 10 with an old WebView) */
-(function () {
-  try {
-    if (!Promise.prototype.finally) Promise.prototype.finally = function (f) { var P = this.constructor; return this.then(function (v) { return P.resolve(f()).then(function () { return v; }); }, function (e) { return P.resolve(f()).then(function () { throw e; }); }); };
-    if (!String.prototype.padStart) String.prototype.padStart = function (n, c) { var t = String(this); c = c == null ? ' ' : String(c); while (t.length < n) t = c + t; return t; };
-    if (!Element.prototype.closest) Element.prototype.closest = function (s) { var e = this; while (e && e.nodeType === 1) { if ((e.matches || e.webkitMatchesSelector).call(e, s)) return e; e = e.parentElement; } return null; };
-    if (window.NodeList && !NodeList.prototype.forEach) NodeList.prototype.forEach = Array.prototype.forEach;
-  } catch (e) {}
-})();
 (function () {
 'use strict';
 
@@ -65,6 +56,7 @@ const EP = {
   cableVerify: '/cable/verify',
   cableBuy: '/cable/buy',
   elecPlans: '/electricity/plans',
+  elecQuote: '/electricity/quote',
   elecVerify: '/electricity/verify',
   elecBuy: '/electricity/buy',
   examPlans: '/exam/plans',                            // ASSUMED, confirm
@@ -106,7 +98,7 @@ const VA_PROVIDERS = [
     banks: [
       { id: 'palmpay', bank: 'PalmPay', match: 'palmpay', color: '#7c3aed', fee: '1.5%',
         requiresId: true, idTypes: ['BVN', 'NIN'], active: true,
-        benefits: ['Your own account number to fund your wallet', 'Funds reach your wallet automatically', 'Required by the bank to keep your account safe'] }
+        benefits: ['Popular bank', 'Your own account number to fund your wallet', 'Funds reach your wallet automatically', 'Required by the bank to keep your account safe'] }
     ] },
   { id: 'xixapay', name: 'Xixapay', active: true,
     endpoint: '/wallet/virtual-account/xixa',
@@ -187,7 +179,6 @@ const go = (url) => {
   if (history.state && history.state.shModal) window.location.replace(url);
   else window.location.href = url;
 };
-const isApp = () => false;
 const sourceTag = () => 'web';
 
 /* phones */
@@ -1780,19 +1771,18 @@ function showReceipt(o) { fillReceipt(o); Modal.open('receiptModal'); }
 /* after the receipt closes, offer fingerprint for purchases (once the PIN was typed and accepted) */
 Modal.hooks.receiptModal = function () {
   recRef = null;
-  const pin = S.offerPin, auto = !!S.autoBio;
+  const pin = S.offerPin, asked = !!S.autoBio;
   S.offerPin = null; S.autoBio = false;
   if (!pin || bioStatus() !== 'ok' || bioHas('transaction')) return;
-  const enable = async () => {
-    const r = await bioEnable('transaction', pin, 'Enable fingerprint', 'Confirm to pay faster next time');
-    if (r.success) toast('green', 'Fingerprint enabled', 'Confirm payments with your fingerprint');
-    else if (r.reason !== 'cancelled') toast('warn', 'Fingerprint', 'Could not turn on fingerprint. Please try again later.');
-  };
-  if (auto) { setTimeout(enable, 350); return; }          // the user asked for it on the PIN pad
-  if (Date.now() < num(store.raw('sh_txbio_snooze'))) return;
+  if (!asked && Date.now() < num(store.raw('sh_txbio_snooze'))) return;
   setTimeout(() => showAlert({
-    icon: 'info', title: 'Pay with fingerprint?', message: 'Skip typing your PIN. Confirm your payments with your fingerprint next time.',
-    okLabel: 'Enable', cancelLabel: 'Not now', onOk: enable,
+    icon: 'info', title: 'Pay with fingerprint?', message: 'Confirm your payments with your fingerprint next time.',
+    okLabel: 'Enable', cancelLabel: 'Not now',
+    onOk: async () => {
+      const r = await bioEnable('transaction', pin);
+      if (r.success) toast('green', 'Fingerprint enabled', 'Confirm payments with your fingerprint');
+      else if (r.reason !== 'cancelled') toast('warn', 'Fingerprint', 'Could not turn on fingerprint.');
+    },
     onCancel: () => store.setRaw('sh_txbio_snooze', String(Date.now() + 7 * 86400000))
   }), 350);
 };
@@ -2008,7 +1998,7 @@ async function loadDataPlans(netId, o) {
   if (dataCtx.network !== netId) return;
   dataCtx.plans = plans;
   const tabs = planTabsOf(plans);
-  const target = o.planId != null ? plans.find(p => String(p.planId) === String(o.planId)) : null;
+  const target = plans.find(p => (o.planId != null && String(p.planId) === String(o.planId)) || (o.planName && sameName(p.planName, o.planName))) || null;
   dataCtx.tab = target ? target.planType : tabs[0] || null;
   dataCtx.planId = target ? target.planId : null;
   renderDataPlans(true);
@@ -2139,7 +2129,8 @@ async function selectCable(id, o) {
     '<div class="dc" data-code="' + esc(p.planCode) + '"><div class="dc-ico"><i class="fas fa-tv"></i></div><div class="dc-info"><div class="dc-name">' + esc(p.planName) + ' <span class="dc-stock ' + (p.inStock === false ? 'out' : 'in') + '"></span></div></div><div class="dc-price">' + naira0(p.sellingPrice) + '</div></div>').join('')
     : emptyHTML('fa-tv', 'No plans available right now');
   $$('#cablePlansWrap .dc').forEach(el => { el.onclick = () => pickCablePlan(el.dataset.code); });
-  if (o && o.planCode) pickCablePlan(o.planCode, true);
+    const want = o && plans.find(p => String(p.planCode) === String(o.planCode) || (o.planName && sameName(p.planName, o.planName)));
+  if (want) pickCablePlan(want.planCode, true);
 }
 function pickCablePlan(code, scroll) {
   const p = cableCtx.plans.find(x => String(x.planCode) === String(code)); if (!p) return;
@@ -2201,7 +2192,7 @@ function discoView(d) {
   const label = String(name).replace(/\b(electric(ity)?|distribution|company|plc|disco)\b/ig, '').replace(/\s+/g, ' ').trim() || name;
   const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const color = DISCO_COLORS[first] || DISCO_COLORS[slug(code)] || '#00aaff';
-  return { raw: d, id: code, name: name, label: label, color: color, logos: ['/' + slug(code) + '.png', '/' + first + '.png'], min: d.minimumAmount != null ? num(d.minimumAmount) : 1000, max: d.maximumAmount != null ? num(d.maximumAmount) : 100000 };
+  return { raw: d, id: code, name: name, label: label, color: color, logos: ['/assets/images/electricity/' + slug(code) + '.png', '/assets/images/electricity/' + first + '.png'], min: d.minimumAmount != null ? num(d.minimumAmount) : 1000, max: d.maximumAmount != null ? num(d.maximumAmount) : 100000 };
 }
 const curDisco = () => elecCtx.discos.find(d => d.id === elecCtx.disco);
 function elecInvalidate() { elecCtx.verified = null; setVerifyRes('elecVerifyRes'); }
@@ -2244,19 +2235,24 @@ function renderMeterTypes() {
   $('#meterTypes').innerHTML = ['PREPAID', 'POSTPAID'].map(t => '<button class="pt' + (elecCtx.type === t ? ' active' : '') + '" data-mt="' + t + '">' + (t === 'PREPAID' ? 'Prepaid' : 'Postpaid') + '</button>').join('');
   $$('#meterTypes [data-mt]').forEach(b => { b.onclick = () => { elecCtx.type = b.dataset.mt; elecInvalidate(); renderMeterTypes(); }; });
 }
-function elecCharge(amount) {
-  const d = curDisco(); if (!d) return { markup: null, total: amount };
-  const flat = num(d.raw.markupFlat), pct = num(d.raw.profitPercentage);
-  if (d.raw.markupFlat == null && d.raw.profitPercentage == null) return { markup: null, total: amount };
-  const markup = flat > 0 ? flat : Math.round(amount * pct) / 100;
-  return { markup: markup, total: Math.round((amount + markup) * 100) / 100 };
+async function fetchElecQuote(disco, amount) {
+  const r = await api(EP.elecQuote + '?disco=' + encodeURIComponent(disco) + '&amount=' + encodeURIComponent(amount));
+  if (!r.ok || !r.data.success) return { error: r.data.message || 'Could not get the price. Try again.' };
+  return { markup: num(r.data.fee), total: num(r.data.total) };
 }
+let quoteTimer = null, quoteSeq = 0;
 function updateElecHint() {
-  const d = curDisco(), a = parseFloat($('#elecAmt').value);
+  clearTimeout(quoteTimer);
+  const seq = ++quoteSeq, d = curDisco(), a = parseFloat($('#elecAmt').value);
   if (!d) { $('#elecFee').textContent = ''; return; }
-  let t = 'Min ' + naira0(d.min) + DOT + 'Max ' + naira0(d.max);
-  if (a > 0) { const c = elecCharge(a); if (c.markup != null && c.markup > 0) t += DOT + 'Service charge ' + naira(c.markup) + DOT + 'Total ' + naira(c.total); }
-  $('#elecFee').textContent = t;
+  const base = 'Min ' + naira0(d.min) + DOT + 'Max ' + naira0(d.max);
+  $('#elecFee').textContent = base;
+  if (!(a >= d.min && a <= d.max)) return;
+  quoteTimer = setTimeout(async () => {
+    const q = await fetchElecQuote(d.id, a);
+    if (seq !== quoteSeq || q.error) return;
+    $('#elecFee').textContent = base + (q.markup > 0 ? DOT + 'Service charge ' + naira(q.markup) + DOT + 'Total ' + naira(q.total) : '');
+  }, 400);
 }
 async function verifyMeter() {
   const d = curDisco(), meter = $('#elecMeter').value.trim();
@@ -2280,14 +2276,20 @@ async function verifyMeter() {
     toast('red', 'Verification failed', r.data.message || 'Check the meter number, DISCO and meter type');
   }
 }
-function submitElec() {
+async function submitElec() {
   const d = curDisco(), meter = $('#elecMeter').value.trim(), amt = parseFloat($('#elecAmt').value);
   clearErr('elecMeterErr'); clearErr('elecAmtErr');
   if (!d) { toast('warn', 'Select DISCO', 'Choose your electricity company'); return; }
   if (!/^\d{8,15}$/.test(meter)) { fieldErr('elecMeterErr', 'Enter a valid meter number (8 to 15 digits)'); return; }
   if (!elecCtx.verified || elecCtx.verified.key !== d.id + '|' + elecCtx.type + '|' + meter) { fieldErr('elecMeterErr', 'Verify the meter number before you continue'); return; }
   if (!amt || amt < d.min || amt > d.max) { fieldErr('elecAmtErr', 'Enter an amount between ' + naira0(d.min) + ' and ' + naira0(d.max)); return; }
-  const c = elecCharge(amt), cust = elecCtx.verified.name, mt = elecCtx.type === 'PREPAID' ? 'Prepaid' : 'Postpaid';
+    if (S.busy || S.checking) return;
+  const btn = $('#elecSubmit'); setBtnLoading(btn, 'Checking price');
+  const c = await fetchElecQuote(d.id, amt);
+  resetBtn(btn);
+  if (curDisco() !== d || $('#elecMeter').value.trim() !== meter || parseFloat($('#elecAmt').value) !== amt) return;
+  if (c.error) { fieldErr('elecAmtErr', c.error); return; }
+  const cust = elecCtx.verified.name, mt = elecCtx.type === 'PREPAID' ? 'Prepaid' : 'Postpaid';
   const det = [['DISCO', d.name], ['Meter', meter], ['Customer', cust], ['Type', mt], ['Meter credit', naira(amt)]];
   if (c.markup != null && c.markup > 0) det.push(['Service charge', naira(c.markup)]);
   startPurchase({
@@ -3249,6 +3251,22 @@ function initBackButton() {
   sync();
 }
 
+const sameName = (a, b) => vaKey(a) === vaKey(b);
+function handleBuyAgain() {
+  const q = new URLSearchParams(location.search), type = q.get('buy');
+  if (!type) return;
+  history.replaceState(null, '', location.pathname);
+  const network = q.get('network') || '', to = q.get('to') || '', plan = q.get('plan') || '';
+  if (type === 'data') openDataModal({ network: network, phone: to, planName: plan });
+  else if (type === 'airtime') openAirtimeModal({ network: network, phone: to, amount: q.get('amount') || '' });
+  else if (type === 'cable') { openCableModal({ provider: network, planName: plan }); $('#cableCard').value = to; }
+  else if (type === 'electricity') {
+    openElecModal({ disco: network }); $('#elecMeter').value = to;
+    if (/post/i.test(q.get('planType') || '')) { elecCtx.type = 'POSTPAID'; renderMeterTypes(); }
+  }
+  else openService(type);
+}
+
 async function init() {
   if (!localStorage.getItem(TOKEN_KEY)) {
   const rf = localStorage.getItem(REFRESH_KEY) ? await refreshAccess() : { ok: false, expired: true };
@@ -3269,6 +3287,7 @@ async function init() {
   });
   startWalletAuto();
   await loadMe();
+  handleBuyAgain();
   resumePinReset();
   loadTransactions(); loadContent(); loadUnread();
   setInterval(() => { if (document.visibilityState === 'visible') loadUnread(); }, 60000);

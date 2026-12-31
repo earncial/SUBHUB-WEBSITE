@@ -1,21 +1,6 @@
 (function () {
 'use strict';
 
-/* ---- older phones (Android 6, 7 ...) ----
-   Flex "gap" (Chrome 84 and newer) is missing in old WebViews: the page adds the class "nogap"
-   and the CSS block for older phones uses margins instead. */
-(function () {
-  try {
-    const d = document.createElement('div');
-    d.style.cssText = 'display:flex;flex-direction:column;row-gap:1px;position:absolute;visibility:hidden';
-    d.appendChild(document.createElement('span')); d.appendChild(document.createElement('span'));
-    document.body.appendChild(d);
-    const ok = d.scrollHeight === 1;
-    document.body.removeChild(d);
-    if (!ok) document.documentElement.className += ' nogap';
-  } catch (e) {}
-})();
-
 /* ============================================================
    1. HELPERS + CONFIG (same values as the other pages)
 ============================================================ */
@@ -80,7 +65,7 @@ function fmt(ts, o){
 const fmtD = ts => fmt(ts, { day: 'numeric', month: 'short' });
 
 /* ============================================================
-   2. NATIVE BRIDGES (feature detected, so the page also works in a normal browser)
+   2. BROWSER FEEDBACK AND DOWNLOAD (feature detected, so the page also works in a normal browser)
 ============================================================ */
 const lastFb = {};
 function feedback(type) {
@@ -88,14 +73,12 @@ function feedback(type) {
   if (lastFb[type] && now - lastFb[type] < 80) return;
   lastFb[type] = now;
   try {
-    if (window.AndroidFeedback && window.AndroidFeedback.play) { window.AndroidFeedback.play(type); return; }
     if (navigator.vibrate) navigator.vibrate(type === 'error' ? [90, 50, 90, 50, 200] : type === 'success' ? [35, 60, 35] : 15);
   } catch (e) {}
 }
 const vibrate = () => feedback('error');
 
 function downloadFile(url, name, b64, mime){
-  try { if (window.AndroidDownload && window.AndroidDownload.saveFile) { window.AndroidDownload.saveFile(b64, name, mime); toast('Saved', 'Look in your Downloads folder.', 'success'); return; } } catch (e) {}
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); document.body.removeChild(a);
   toast('Downloaded', name, 'success');
 }
@@ -632,23 +615,26 @@ function applyTheme(dark){
 }
 $('themeBtn').addEventListener('click', () => applyTheme(document.documentElement.getAttribute('data-theme') !== 'dark'));
 
-/* Same hooks as the dashboard (app.js). Back: true = the page closed something, false = the app goes back as usual. */
-window.__subhubHandleBack = () => {
-  if (procN) return true;
-  if (openOv) { if (!openOv.locked) openOv.close(); return true; }
-  return false;
-};
-window.SubHubBack = window.__subhubHandleBack;
-/* pull to refresh: the numbers are replaced in place, the page never reloads */
-window.__subhubRefresh = function () {
-  const done = () => { try { if (window.AndroidApp && window.AndroidApp.refreshDone) window.AndroidApp.refreshDone(); } catch (e) {} };
-  load(true).then(done, done);
-  return true;
-};
-/* the user came back to the app */
-window.__subhubAppResumed = function () { try { if (Date.now() - lastLoad > 60000) load(true); } catch (e) {} };
-document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastLoad > 120000) load(true); });
+/* Browser Back closes the sheet first; the loader stays */
+let skipping = false;
+const anyOpen = () => !!(procN || openOv);
+function syncBack(){
+  if (skipping) return;
+  const guarded = !!(history.state && history.state.sh);
+  if (anyOpen()) { if (!guarded) history.pushState({ sh: 1 }, ''); }
+  else if (guarded) { skipping = true; history.back(); }
+}
+window.addEventListener('popstate', () => {
+  if (skipping) skipping = false;
+  else if (!procN && openOv && !openOv.locked) openOv.close();
+  setTimeout(syncBack, 0);
+});
+new MutationObserver(syncBack).observe(document.body, { childList: true });
 
+/* back to the tab, or back online: refresh quietly */
+const resume = () => { if (!document.hidden && Date.now() - lastLoad > 60000) load(true); };
+document.addEventListener('visibilitychange', resume);
+window.addEventListener('online', resume);
 /* ============================================================
    10. START
 ============================================================ */
